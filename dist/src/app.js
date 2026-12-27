@@ -1,12 +1,14 @@
 import { addDays, dateKey, monthKey, moveMonth, parseDate, prettyDate, prettyMonth, todayKey } from './dates.js';
 import { DAYS, dayRate, entriesFor, entryRate, revisionFor, statistics } from './model.js';
-import { emptyData, loadData, newHabit, saveData, upsertJournal, upsertRecord, upsertRevision, validateData } from './storage.js';
+import { emptyData, loadData, newHabit, saveData, upsertJournal, upsertRecord, upsertRevision, upsertShareCard, validateData } from './storage.js';
+import { makeSlide, downloadCanvas, downloadZip } from './share.js';
 
 const app = document.querySelector('#app');
 const escapeHtml = value => String(value).replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
 let data;
 try { data = loadData(); } catch (error) { app.innerHTML = `<main class="fatal"><h1>데이터를 열 수 없습니다</h1><p>${escapeHtml(error.message)}</p><p>브라우저 개발자 도구에서 저장소를 확인하거나 백업이 있다면 데이터를 복원해 주세요.</p></main>`; throw error; }
-const state = { view: 'today', selected: todayKey(), month: monthKey(todayKey()) + '-01', editing: null, toast: '' };
+const state = { view: 'today', selected: todayKey(), shareDate: todayKey(), month: monthKey(todayKey()) + '-01', editing: null, toast: '' };
+let shareCanvases = [];
 let journalTimer;
 let pendingJournal = null;
 let installPrompt = null;
@@ -48,8 +50,8 @@ function installHelpDialog() {
     : (inApp ? '현재 브라우저에서는 앱을 바로 설치할 수 없어요. Instagram 메뉴에서 “외부 브라우저에서 열기”를 선택한 뒤 Chrome 또는 Samsung Internet에서 앱 설치하기를 누르세요.' : '현재 브라우저에서는 앱을 바로 설치할 수 없어요. Chrome 또는 Samsung Internet에서 페이지를 열어 앱 설치하기를 누르세요.');
   return `<div class="install-help-backdrop" data-action="close-install-help"><section class="install-help" role="dialog" aria-modal="true" aria-labelledby="install-help-title"><h2 id="install-help-title">${title}</h2><p>${body}</p><button class="accent-button" data-action="close-install-help">확인</button></section></div>`;
 }
-const icon = name => ({ today: '◉', calendar: '▦', journal: '▤', rules: '☷', settings: '⚙' })[name];
-const labels = { today: '오늘', calendar: '달력', journal: '일기', rules: '활동', settings: '설정' };
+const icon = name => ({ today: '◉', calendar: '▦', journal: '▤', share: '▧', rules: '☷', settings: '⚙' })[name];
+const labels = { today: '오늘', calendar: '달력', journal: '일기', share: '이미지 내보내기', rules: '활동', settings: '설정' };
 const percent = rate => rate === null ? '휴식일' : `${rate}%`;
 const rateLevel = rate => rate === null || rate === 0 ? 0 : rate < 50 ? 1 : rate < 80 ? 2 : rate < 100 ? 3 : 4;
 
@@ -125,6 +127,19 @@ function rulesView() {
 function settingsView() {
   return `<section class="page-title"><span class="eyebrow">SETTINGS</span><h1>설정</h1><p>내 기록을 안전하게 관리하세요.</p></section><section class="settings-card"><h2>화면 모드</h2><p>시스템 설정에 맞추거나 직접 선택할 수 있어요.</p><div class="segmented">${[['system', '시스템'], ['light', '라이트'], ['dark', '다크']].map(([value, label]) => `<button data-action="theme" data-theme="${value}" class="${data.settings.theme === value ? 'active' : ''}">${label}</button>`).join('')}</div></section><section class="settings-card"><h2>데이터 백업</h2><p>이 기기의 브라우저에만 기록이 저장됩니다. 정기적으로 JSON 파일을 내려받아 보관하세요.</p><div class="settings-actions"><button data-action="export">JSON 내보내기</button><button data-action="import">JSON 가져오기</button><input id="import-file" type="file" accept=".json,application/json" hidden></div></section><section class="settings-card danger-zone"><h2>전체 데이터 초기화</h2><p>활동, 기록, 일기가 모두 지워집니다.</p><button data-action="reset">전체 데이터 삭제</button></section>`;
 }
+const shareFor = date => data.shareCards.find(item => item.date === date) || { date, intro: '', photo: null, extra: '', reflection: '' };
+function shareView() {
+  const record = shareFor(state.shareDate);
+  return `<section class="page-title"><span class="eyebrow">SHARE YOUR DAY</span><h1>인스타그램 이미지</h1><p>날짜별 기록으로 세로 이미지 5장을 만들어요. 기존 일기는 그대로 보관됩니다.</p></section><section class="settings-card share-form"><label>기록 날짜<input type="date" class="share-date" value="${state.shareDate}" max="${todayKey()}"></label><label>오늘 프리뷰 소개<textarea class="share-field" data-field="intro" maxlength="500" placeholder="짧은 하루 소개">${escapeHtml(record.intro)}</textarea></label><label>사진 <span class="muted">(선택)</span><input class="share-photo" type="file" accept="image/png,image/jpeg,image/webp"><span class="muted">${record.photo ? '사진 선택됨 · 새 사진을 고르면 교체됩니다.' : '선택한 사진은 이 기기에 저장됩니다.'}</span></label>${record.photo ? '<button class="share-remove-photo" data-action="remove-share-photo">사진 지우기</button>' : ''}<label>그 외 한 일<textarea class="share-field" data-field="extra" maxlength="5000" placeholder="목표 외에 기록할 활동">${escapeHtml(record.extra)}</textarea></label><label>오늘의 느낀 점<textarea class="share-field" data-field="reflection" maxlength="500" placeholder="짧은 회고 문장">${escapeHtml(record.reflection)}</textarea></label><span class="share-status" aria-live="polite">날짜별 자동 저장</span></section><div class="share-actions"><button class="accent-button" data-action="download-all">5장 한꺼번에 다운로드 (ZIP)</button></div><div class="share-previews">${[1,2,3,4,5].map(i => `<article class="share-preview"><div class="share-canvas-wrap"><canvas class="share-canvas" data-slide="${i}" width="1080" height="1350" aria-label="${i}번째 이미지 미리보기"></canvas></div><button data-action="download-slide" data-slide="${i}">${i}장 PNG 다운로드</button></article>`).join('')}</div>`;
+}
+async function paintShare() {
+  if (state.view !== 'share') return;
+  const date = state.shareDate, record = shareFor(date), entries = entriesFor(data, date), rate = dayRate(data, date);
+  const canvases = await Promise.all([1,2,3,4,5].map(n => makeSlide(n, date, record, entries, rate)));
+  if (state.view !== 'share' || state.shareDate !== date) return;
+  shareCanvases = canvases;
+  canvases.forEach((canvas, i) => { const target = document.querySelector(`[data-slide="${i+1}"].share-canvas`); if (target) target.getContext('2d').drawImage(canvas, 0, 0); });
+}
 function ruleDialog() {
   if (state.editing === null) return '';
   const habit = state.editing === 'new' ? null : data.habits.find(item => item.id === state.editing);
@@ -134,10 +149,12 @@ function ruleDialog() {
 function applyTheme() { document.documentElement.dataset.theme = data.settings.theme; document.querySelector('meta[name="theme-color"]').content = data.settings.theme === 'dark' ? '#171e1a' : '#f6f8f6'; }
 function render() {
   applyTheme();
-  const views = { today: todayView, calendar: calendarView, journal: journalView, rules: rulesView, settings: settingsView };
+  if (state.view === 'share') shareCanvases = [];
+  const views = { today: todayView, calendar: calendarView, journal: journalView, share: shareView, rules: rulesView, settings: settingsView };
   app.innerHTML = `<div class="app-shell"><aside class="sidebar"><div class="brand"><span class="brand-icon">✓</span><span>오늘의 기록<small>나의 하루, 차곡차곡</small></span></div><nav aria-label="주 메뉴">${Object.keys(labels).map(view => `<button class="nav-item ${state.view === view ? 'active' : ''}" data-view="${view}"><span aria-hidden="true">${icon(view)}</span>${labels[view]}</button>`).join('')}</nav><div class="sidebar-foot">오늘을 기록하는 작은 습관</div></aside><main class="content">${views[state.view]()}</main><nav class="bottom-nav" aria-label="주 메뉴">${Object.keys(labels).map(view => `<button class="${state.view === view ? 'active' : ''}" data-view="${view}"><span aria-hidden="true">${icon(view)}</span>${labels[view]}</button>`).join('')}</nav></div><div class="toast" role="status" ${state.toast ? '' : 'hidden'}>${escapeHtml(state.toast)}</div>${ruleDialog()}${installHelpDialog()}`;
   if (state.view === 'settings') document.querySelector('.settings-card')?.insertAdjacentHTML('beforebegin', installSettings());
   if (state.editing !== null) document.querySelector('.rule-dialog input[name="name"]')?.focus();
+  if (state.view === 'share') paintShare();
 }
 
 app.addEventListener('click', async event => {
@@ -170,6 +187,9 @@ app.addEventListener('click', async event => {
   if (action === 'new-rule' || action === 'edit-rule') { state.editing = action === 'new-rule' ? 'new' : button.dataset.id; render(); return; }
   if (action === 'select-date') { flushJournal(); state.selected = button.dataset.date; render(); document.querySelector('.day-panel:last-child')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
   if (action === 'open-journal') { state.selected = button.dataset.date; state.month = monthKey(state.selected) + '-01'; navigate('calendar'); setTimeout(() => document.querySelector('.journal-editor')?.focus(), 0); return; }
+  if (action === 'download-slide') { if (shareCanvases.length === 5) downloadCanvas(shareCanvases[Number(button.dataset.slide)-1], `daily-log-${state.shareDate}-${button.dataset.slide}.png`); return; }
+  if (action === 'download-all') { if (shareCanvases.length === 5) await downloadZip(shareCanvases, state.shareDate); return; }
+  if (action === 'remove-share-photo') { upsertShareCard(data, state.shareDate, { ...shareFor(state.shareDate), photo: null }); persist(); render(); return; }
   if (action === 'month') { flushJournal(); state.month = moveMonth(state.month, Number(button.dataset.delta)); state.selected = state.month <= todayKey() ? state.month : todayKey(); render(); return; }
   if (['minutes', 'toggle', 'fill'].includes(action)) {
     flushJournal();
@@ -234,6 +254,11 @@ app.addEventListener('submit', event => {
   persist(); state.editing = null; render();
 });
 app.addEventListener('input', event => {
+  if (event.target.matches('.share-field')) {
+    const current = shareFor(state.shareDate); upsertShareCard(data, state.shareDate, { ...current, [event.target.dataset.field]: event.target.value });
+    const status = document.querySelector('.share-status'); status.textContent = persist() ? '✓ 저장됨' : '저장 실패';
+    paintShare(); return;
+  }
   if (!event.target.matches('.journal-editor')) return;
   pendingJournal = { date: event.target.dataset.date, content: event.target.value };
   document.querySelector('.save-status').textContent = '저장 중...';
@@ -241,6 +266,13 @@ app.addEventListener('input', event => {
   journalTimer = setTimeout(flushJournal, 550);
 });
 app.addEventListener('change', async event => {
+  if (event.target.matches('.share-date')) { state.shareDate = event.target.value; render(); return; }
+  if (event.target.matches('.share-photo')) {
+    const file = event.target.files?.[0]; if (!file) return;
+    if (file.size > 1500 * 1024) { notify('브라우저 저장 공간을 위해 사진은 1.5MB 이하로 선택해 주세요.'); event.target.value = ''; return; }
+    if (!['image/png','image/jpeg','image/webp'].includes(file.type)) { notify('PNG, JPEG, WebP 사진을 선택해 주세요.'); return; }
+    const reader = new FileReader(); reader.onload = () => { upsertShareCard(data, state.shareDate, { ...shareFor(state.shareDate), photo: reader.result }); persist(); render(); }; reader.readAsDataURL(file); return;
+  }
   if (event.target.matches('.minutes-input')) {
     const input = event.target;
     const minutes = Number(input.value);

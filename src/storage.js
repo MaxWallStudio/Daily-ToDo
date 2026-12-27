@@ -1,7 +1,7 @@
 import { todayKey, validDateKey } from './dates.js';
 
 const KEY = 'daily-life-log:v1';
-export const emptyData = () => ({ version: 1, habits: [], records: [], journals: [], settings: { theme: 'system' } });
+export const emptyData = () => ({ version: 1, habits: [], records: [], journals: [], shareCards: [], settings: { theme: 'system' } });
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const id = value => typeof value === 'string' && /^[A-Za-z0-9_-]{1,100}$/.test(value);
 const target = value => value === null || (Number.isInteger(value) && value > 0 && value <= 1440);
@@ -9,6 +9,13 @@ const revision = value => object(value) && validDateKey(value.from) && typeof va
 
 export function validateData(data) {
   if (!object(data) || data.version !== 1 || !Array.isArray(data.habits) || !Array.isArray(data.records) || !Array.isArray(data.journals) || !object(data.settings) || !['system', 'light', 'dark'].includes(data.settings.theme)) throw new Error('지원하지 않는 백업 형식입니다.');
+  if (data.shareCards === undefined) data.shareCards = [];
+  if (!Array.isArray(data.shareCards)) throw new Error('공유 이미지 기록이 올바르지 않습니다.');
+  const shareDates = new Set();
+  for (const card of data.shareCards) {
+    if (!object(card) || !validDateKey(card.date) || shareDates.has(card.date) || typeof card.intro !== 'string' || card.intro.length > 500 || typeof card.extra !== 'string' || card.extra.length > 5000 || typeof card.reflection !== 'string' || card.reflection.length > 500 || (card.photo !== null && (typeof card.photo !== 'string' || !/^data:image\/(png|jpeg|webp);base64,/.test(card.photo)))) throw new Error('공유 이미지 기록이 올바르지 않습니다.');
+    shareDates.add(card.date);
+  }
   const habitIds = new Set();
   for (const habit of data.habits) {
     if (!object(habit) || !id(habit.id) || habitIds.has(habit.id) || !validDateKey(habit.createdDate) || (habit.archivedDate !== null && !validDateKey(habit.archivedDate)) || (habit.archivedDate && habit.archivedDate < habit.createdDate) || !Number.isInteger(habit.order) || !Array.isArray(habit.revisions) || !habit.revisions.length || !habit.revisions.every(revision) || habit.revisions[0].from !== habit.createdDate || habit.revisions.some((r, i) => i > 0 && r.from <= habit.revisions[i - 1].from)) throw new Error('활동 데이터가 올바르지 않습니다.');
@@ -63,4 +70,10 @@ export function upsertJournal(data, date, content) {
     const now = new Date().toISOString();
     data.journals.push({ date, content, createdAt: existing?.createdAt || now, updatedAt: now });
   }
+}
+export function upsertShareCard(data, date, values) {
+  const existing = data.shareCards.find(item => item.date === date);
+  data.shareCards = data.shareCards.filter(item => item.date !== date);
+  const card = { date, intro: '', photo: null, extra: '', reflection: '', ...existing, ...values };
+  if (card.intro.trim() || card.photo || card.extra.trim() || card.reflection.trim()) data.shareCards.push(card);
 }

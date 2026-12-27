@@ -1,8 +1,8 @@
 const APP_BASE = new URL('./', self.location.href);
 const CACHE_PREFIX = `daily-life-log:${APP_BASE.pathname}:`;
 // Replaced by scripts/build.mjs for every production build.
-const CACHE = `${CACHE_PREFIX}mvyxpr6t-local`;
-const ASSETS = ['./', './index.html', './manifest.webmanifest', './src/app.js', './src/model.js', './src/storage.js', './src/dates.js', './src/styles.css', './icons/icon.svg', './icons/icon-192.png', './icons/icon-512.png'];
+const CACHE = `${CACHE_PREFIX}my5q8ygm-local`;
+const ASSETS = ['./', './index.html', './manifest.webmanifest', './src/app.js', './src/model.js', './src/storage.js', './src/dates.js', './src/share.js', './src/styles.css', './icons/icon.svg', './icons/icon-192.png', './icons/icon-512.png'];
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(ASSETS)).then(() => self.skipWaiting()));
 });
